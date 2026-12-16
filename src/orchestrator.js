@@ -360,7 +360,11 @@ function resolveCoordinator(settings, agents) {
     if (!agent) throw new Error('Select an enabled local text model in Settings to coordinate missions.');
     return { mode: 'local', agent, label: `${agent.name} · ${agent.model} (local)` };
   }
-  const provider = settings.coordinatorProvider === 'openrouter' ? 'OpenRouter' : 'OpenAI';
+  const provider = {
+    openrouter: 'OpenRouter',
+    gemini: 'Gemini',
+    openai: 'OpenAI'
+  }[settings.coordinatorProvider] || 'OpenAI';
   return { mode: 'openai', label: `${provider} · ${settings.openaiModel || 'gpt-6.2-sol'}` };
 }
 
