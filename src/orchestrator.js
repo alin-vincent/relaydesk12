@@ -56,6 +56,48 @@ const CV_SCHEMA = {
   }
 };
 
+function coordinatorClientOptions(settings) {
+  const options = { apiKey: settings.openaiKey };
+  if (settings.coordinatorProvider === 'openrouter') options.baseURL = 'https://openrouter.ai/api/v1';
+  if (settings.coordinatorProvider === 'gemini') options.baseURL = 'https://generativelanguage.googleapis.com/v1beta/openai/';
+  return options;
+}
+
+function createCoordinatorClient(settings) {
+  const OpenAI = require('openai');
+  return new OpenAI(coordinatorClientOptions(settings));
+}
+
+async function requestCoordinator(client, settings, request, signal) {
+  if (settings.coordinatorProvider === 'gemini') {
+    const messages = [];
+    if (request.instructions) messages.push({ role: 'system', content: request.instructions });
+    messages.push({ role: 'user', content: request.input });
+    const responseFormat = request.schema ? {
+      type: 'json_schema',
+      json_schema: { ...request.schema, strict: true }
+    } : undefined;
+    const completion = await client.chat.completions.create({
+      model: request.model,
+      messages,
+      ...(responseFormat ? { response_format: responseFormat } : {})
+    }, { signal });
+    const outputText = completion.choices?.[0]?.message?.content;
+    if (typeof outputText !== 'string') throw new Error('Gemini coordinator returned no text content.');
+    return { output_text: outputText, usage: completion.usage };
+  }
+
+  const response = await client.responses.create({
+    model: request.model,
+    ...(request.instructions ? { instructions: request.instructions } : {}),
+    input: request.input,
+    ...(request.schema ? {
+      text: { format: { type: 'json_schema', ...request.schema, strict: true } }
+    } : {})
+  }, { signal });
+  return { output_text: response.output_text, usage: response.usage };
+}
+
 class Orchestrator {
   constructor(emit, actions = {}) { this.emit = emit; this.actions = actions; this.controllers = new Map(); }
   event(runId, type, data = {}) { this.emit({ runId, type, at: new Date().toISOString(), ...data }); }
@@ -76,17 +118,18 @@ class Orchestrator {
     const taskAgents = agents.filter(a => a.kind !== 'embedding');
     if (!taskAgents.length) throw new Error('Enable at least one local worker.');
     const coordinator = resolveCoordinator(settings, agents);
-    if (coordinator.mode === 'openai' && !settings.openaiKey) throw new Error('Add an OpenAI API key in Settings or switch Coordinator mode to Local model.');
+    if (coordinator.mode === 'openai' && !settings.openaiKey) throw new Error('Add a cloud coordinator API key in Settings or switch Coordinator mode to Local model.');
     this.event(runId, 'planner.started', { model: coordinator.label });
     const instructions = coordinatorInstructions(taskAgents);
     let plan;
     if (coordinator.mode === 'openai') {
-      const OpenAI = require('openai');
-      const openai = new OpenAI({ apiKey: settings.openaiKey });
-      const response = await openai.responses.create({
-        model: settings.openaiModel || 'gpt-6.2-sol', instructions, input: payload.goal,
-        text: { format: { type: 'json_schema', name: 'execution_plan', strict: true, schema: PLAN_SCHEMA } }
-      }, { signal });
+      const openai = createCoordinatorClient(settings);
+      const response = await requestCoordinator(openai, settings, {
+        model: settings.openaiModel || 'gpt-6.2-sol',
+        instructions,
+        input: payload.goal,
+        schema: { name: 'execution_plan', schema: PLAN_SCHEMA }
+      }, signal);
       plan = JSON.parse(response.output_text);
     } else {
       const planningMessages = [
@@ -142,13 +185,12 @@ class Orchestrator {
     const synthesisInput = `Goal: ${payload.goal}\n\nWorker outputs:\n${[...results].map(([id, text]) => `[${id}]\n${text}`).join('\n\n')}`;
     let finalResult, usage;
     if (coordinator.mode === 'openai') {
-      const OpenAI = require('openai');
-      const openai = new OpenAI({ apiKey: settings.openaiKey });
-      const synthesis = await openai.responses.create({
+      const openai = createCoordinatorClient(settings);
+      const synthesis = await requestCoordinator(openai, settings, {
         model: settings.openaiModel || 'gpt-6.2-sol',
         instructions: 'Synthesize the worker outputs into one complete, direct answer. Reconcile conflicts and mention important limitations.',
         input: synthesisInput
-      }, { signal });
+      }, signal);
       finalResult = synthesis.output_text; usage = synthesis.usage;
     } else {
       finalResult = await localChat(coordinator.agent, [
@@ -318,7 +360,8 @@ function resolveCoordinator(settings, agents) {
     if (!agent) throw new Error('Select an enabled local text model in Settings to coordinate missions.');
     return { mode: 'local', agent, label: `${agent.name} · ${agent.model} (local)` };
   }
-  return { mode: 'openai', label: settings.openaiModel || 'gpt-6.2-sol' };
+  const provider = settings.coordinatorProvider === 'openrouter' ? 'OpenRouter' : 'OpenAI';
+  return { mode: 'openai', label: `${provider} · ${settings.openaiModel || 'gpt-6.2-sol'}` };
 }
 
 function coordinatorInstructions(taskAgents) {
@@ -422,14 +465,14 @@ async function createCvPdf(settings = {}, actions = {}, request = '', agents = [
 async function generateCvData(request, agents, settings, signal) {
   const instructions = 'Create structured CV content from the user request. Preserve the requested candidate name and roles. Never use a different hard-coded identity. Do not invent factual contact details, dates, employers, qualifications, or achievements. Keep supplied example material but explicitly label unconfirmed sample details in sampleNote. Use bracketed placeholders for missing personal contact fields. Keep sampleNote brief and limited to a reminder to verify example details; never mention tools, files, paths, execution, or system limitations. Keep content concise and suitable for a one- or two-page CV.';
   if ((settings.coordinatorMode || 'openai') === 'openai') {
-    if (!settings.openaiKey) throw new Error('Add an OpenAI API key or switch to a local coordinator to generate CV content.');
-    const OpenAI = require('openai');
-    const openai = new OpenAI({ apiKey: settings.openaiKey });
-    const response = await openai.responses.create({
-      model: settings.openaiModel || 'gpt-6.2-sol', instructions: `${instructions}\nReturn data matching the required CV schema.`,
+    if (!settings.openaiKey) throw new Error('Add a cloud coordinator API key or switch to a local coordinator to generate CV content.');
+    const openai = createCoordinatorClient(settings);
+    const response = await requestCoordinator(openai, settings, {
+      model: settings.openaiModel || 'gpt-6.2-sol',
+      instructions: `${instructions}\nReturn data matching the required CV schema.`,
       input: request,
-      text: { format: { type: 'json_schema', name: 'cv_content', strict: true, schema: CV_SCHEMA } }
-    }, { signal });
+      schema: { name: 'cv_content', schema: CV_SCHEMA }
+    }, signal);
     return validateCvData(JSON.parse(response.output_text), request);
   }
   const agent = agents.find(item => item.name === settings.localCoordinatorAgent && (!item.kind || item.kind === 'text'))
@@ -489,16 +532,15 @@ async function generateEmailDraft(input, agents, settings, actions, signal) {
   ].join('\n');
   let generated;
   if ((settings.coordinatorMode || 'openai') === 'openai' && settings.openaiKey) {
-    const OpenAI = require('openai');
-    const openai = new OpenAI({ apiKey: settings.openaiKey });
-    const response = await openai.responses.create({
+    const openai = createCoordinatorClient(settings);
+    const response = await requestCoordinator(openai, settings, {
       model: settings.openaiModel || 'gpt-6.2-sol',
       instructions: 'Generate an unsent email draft. Follow the format exactly and do not send it.',
       input: prompt
-    }, { signal });
+    }, signal);
     generated = response.output_text;
   } else {
-    if (!localAgent) throw new Error('Enable a local text worker or choose OpenAI coordinator mode to generate an email draft.');
+    if (!localAgent) throw new Error('Enable a local text worker or choose cloud coordinator mode to generate an email draft.');
     generated = await localChat(localAgent, [
       { role: 'system', content: 'Generate an unsent email draft. Follow the requested To/Subject/body format exactly. Never send it.' },
       { role: 'user', content: prompt }
@@ -622,4 +664,4 @@ function calculate(expression) {
   const add = () => { let value = mul(); while (tokens[index] === '+' || tokens[index] === '-') { const op = tokens[index++], right = mul(); value = op === '+' ? value + right : value - right; } return value; };
   const value = add(); if (index !== tokens.length || !Number.isFinite(value)) throw new Error('Invalid calculation'); return value;
 }
-module.exports = { Orchestrator, PLAN_SCHEMA };
+module.exports = { Orchestrator, PLAN_SCHEMA, coordinatorClientOptions, requestCoordinator };

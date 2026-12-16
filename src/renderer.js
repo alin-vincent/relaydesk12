@@ -1,6 +1,7 @@
 const defaults = {
   openaiKey: "",
   openaiModel: "gpt-6.2-sol",
+  coordinatorProvider: "openai",
   coordinatorMode: "openai",
   localCoordinatorAgent: "Researcher",
   agents: [
@@ -172,6 +173,7 @@ $("image-input").onchange = () => {
 function syncForm() {
   $("openai-key").value = settings.openaiKey || "";
   $("openai-model").value = settings.openaiModel || "gpt-6.2-sol";
+  $("coordinator-provider").value = settings.coordinatorProvider || "openai";
   $("coordinator-mode").value = settings.coordinatorMode || "openai";
   refreshCoordinatorOptions();
   $("local-coordinator").value = settings.localCoordinatorAgent || "Researcher";
@@ -192,12 +194,35 @@ function updateCoordinatorFields() {
   const local = $("coordinator-mode").value === "local";
   $("openai-coordinator-fields").classList.toggle("hidden", local);
   $("local-coordinator-row").classList.toggle("hidden", !local);
+  updateCoordinatorProviderFields();
+}
+function updateCoordinatorProviderFields() {
+  const provider = $("coordinator-provider").value;
+  const placeholders = {
+    openai: { key: "sk-…", model: "gpt-6.2-sol" },
+    openrouter: { key: "sk-or-v1-…", model: "qwen/qwen3.8-flash" },
+    gemini: { key: "AIza…", model: "gemini-4-hydrogen" },
+  };
+  $("openai-key").placeholder = placeholders[provider].key;
+  $("openai-model").placeholder = placeholders[provider].model;
 }
 $("coordinator-mode").onchange = updateCoordinatorFields;
+$("coordinator-provider").onchange = () => {
+  const provider = $("coordinator-provider").value;
+  const model = $("openai-model");
+  const defaults = {
+    openai: "gpt-6.2-sol",
+    openrouter: "qwen/qwen3.8-flash",
+    gemini: "gemini-4-hydrogen",
+  };
+  if (Object.values(defaults).includes(model.value)) model.value = defaults[provider];
+  updateCoordinatorProviderFields();
+};
 $("local-coordinator").onchange = () => { settings.localCoordinatorAgent = $("local-coordinator").value; };
 function formSettings() {
   settings.openaiKey = $("openai-key").value.trim();
   settings.openaiModel = $("openai-model").value.trim() || "gpt-6.2-sol";
+  settings.coordinatorProvider = $("coordinator-provider").value;
   settings.coordinatorMode = $("coordinator-mode").value;
   settings.localCoordinatorAgent = $("local-coordinator").value;
   return settings;
@@ -251,7 +276,7 @@ $("run-button").onclick = async () => {
   const goal = $("goal").value.trim();
   if (!goal) return toast("Describe a mission first");
   if ((settings.coordinatorMode || "openai") === "openai" && !settings.openaiKey)
-    return (navigate("settings"), toast("Add your OpenAI API key"));
+    return (navigate("settings"), toast("Add your cloud coordinator API key"));
   resetRun();
   try {
     const { runId } = await window.relay.start({ goal, image: attachedImage });

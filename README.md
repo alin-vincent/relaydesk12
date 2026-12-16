@@ -20,13 +20,13 @@ powershell -ExecutionPolicy Bypass -File scripts/setup-local.ps1
 powershell -ExecutionPolicy Bypass -File scripts/start-local-runners.ps1
 ```
 
-Open **Settings**, add an OpenAI API key and save. Then open **Local agents** and point each runner at a local `/v1` endpoint and its loaded Hugging Face model ID. LM Studio, llama.cpp server, vLLM, and TGI can all expose compatible APIs (configuration varies by server).
+Open **Settings**, choose **Cloud API** and select **OpenAI**, **OpenRouter**, or **Google AI Studio (Gemini)**, add that provider's API key, and save. For OpenRouter, enter a model ID from its catalog (for example, `qwen/qwen3.8-flash`). For Google AI Studio, use a Gemini API model ID such as `gemini-4-hydrogen`. Then open **Local agents** and point each runner at a local `/v1` endpoint and its loaded Hugging Face model ID. LM Studio, llama.cpp server, vLLM, and TGI can all expose compatible APIs (configuration varies by server).
 
-The OpenAI key is stored with Electron `safeStorage` when OS encryption is available. It is used only from the Electron main process. Local endpoint credentials remain in the application settings file; keep those endpoints bound to localhost.
+The cloud coordinator key is stored with Electron `safeStorage` when OS encryption is available. It is used only from the Electron main process. Local endpoint credentials remain in the application settings file; keep those endpoints bound to localhost.
 
 ## Architecture
 
-- OpenAI Responses API: creates a schema-constrained dependency graph and synthesizes worker results.
+- OpenAI or OpenRouter Responses API, or Gemini Chat Completions API: creates a schema-constrained dependency graph and synthesizes worker results.
 - Local runners: call `/v1/chat/completions` with streaming enabled.
 - Scheduler: runs dependency-ready tasks concurrently and blocks tasks until prerequisites finish.
 - Electron security: isolated renderer, preload bridge, no Node.js access in the UI.

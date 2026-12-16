@@ -1,6 +1,28 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { Orchestrator, PLAN_SCHEMA } = require('../src/orchestrator');
+const { Orchestrator, PLAN_SCHEMA, coordinatorClientOptions, requestCoordinator } = require('../src/orchestrator');
+test('coordinator client uses OpenRouter only when selected',()=>{
+  assert.deepEqual(coordinatorClientOptions({openaiKey:'test-key'}),{apiKey:'test-key'});
+  assert.deepEqual(coordinatorClientOptions({openaiKey:'test-key',coordinatorProvider:'openrouter'}),{
+    apiKey:'test-key',
+    baseURL:'https://openrouter.ai/api/v1'
+  });
+  assert.deepEqual(coordinatorClientOptions({openaiKey:'test-key',coordinatorProvider:'gemini'}),{
+    apiKey:'test-key',
+    baseURL:'https://generativelanguage.googleapis.com/v1beta/openai/'
+  });
+});
+test('Gemini coordinator uses chat completions and structured JSON output',async()=>{
+  let request;
+  const client={chat:{completions:{create:async (body)=>{request=body;return {choices:[{message:{content:'{"ok":true}'}}]};}}}};
+  const response=await requestCoordinator(client,{coordinatorProvider:'gemini'},{model:'gemini-4-hydrogen',instructions:'System instructions',input:'User prompt',schema:{name:'result',schema:{type:'object'}}});
+  assert.equal(response.output_text,'{"ok":true}');
+  assert.deepEqual(request.messages,[
+    {role:'system',content:'System instructions'},
+    {role:'user',content:'User prompt'}
+  ]);
+  assert.deepEqual(request.response_format,{type:'json_schema',json_schema:{name:'result',schema:{type:'object'},strict:true}});
+});
 test('plan schema is strict and requires dependency information',()=>{
   assert.equal(PLAN_SCHEMA.additionalProperties,false);
   assert.ok(PLAN_SCHEMA.properties.tasks.items.required.includes('dependsOn'));

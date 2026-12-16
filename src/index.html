@@ -148,10 +148,11 @@
           <section class="panel form-panel">
             <span class="eyebrow">COORDINATOR</span>
             <h2>Coordinator mode</h2>
-            <label>Run coordinator with<select id="coordinator-mode" class="field"><option value="openai">OpenAI API</option><option value="local">Local model</option></select></label>
+            <label>Run coordinator with<select id="coordinator-mode" class="field"><option value="openai">Cloud API</option><option value="local">Local model</option></select></label>
             <label id="local-coordinator-row">Local coordinator model<select id="local-coordinator" class="field"></select></label>
-            <p class="hint">Local mode uses a text worker endpoint for planning and final synthesis. It does not need an OpenAI API key.</p>
+            <p class="hint">Local mode uses a text worker endpoint for planning and final synthesis. It does not need a cloud API key.</p>
             <div id="openai-coordinator-fields">
+            <label>API provider<select id="coordinator-provider" class="field"><option value="openai">OpenAI</option><option value="openrouter">OpenRouter</option><option value="gemini">Google AI Studio (Gemini)</option></select></label>
             <label
               >API key<input
                 id="openai-key"
@@ -167,6 +168,8 @@
               The key is encrypted using your operating system credential store
               and never sent to the renderer.
             </p>
+            <p class="hint">For OpenRouter, use the model ID shown in its catalog, such as qwen/qwen3.8-flash.</p>
+            <p class="hint">For Google AI Studio, use a Gemini API model ID such as gemini-4-hydrogen.</p>
             </div>
           </section>
           <section class="panel form-panel">
